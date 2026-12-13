@@ -7,6 +7,7 @@ result rows, the fault window on/off times in scheduler.log against the configur
 in results.csv, and every request in the Envoy access logs against the windows as they actually turned on and off.
 Prints PASS or FAIL per folder and exits with 1 if any folder failed.
 """
+import bisect
 import csv
 import datetime as dt
 import glob
@@ -56,6 +57,24 @@ def parse_transitions(log):
         scenarios[-1].append((kind, offset, wall, idx))
     return scenarios
 
+def client_scenarios(cfg):
+    """Scenarios per user level and fault percentage: each list in a patternConfig expands to one value per item."""
+    total = 0
+    for spec in cfg['clientSpecs']:
+        n = 1
+        for value in spec['patternConfig'].values():
+            n *= len(value) if isinstance(value, list) else 1
+        total += n
+    return total
+
+def access_logs(folder, pattern='*'):
+    """Access log files in folder, compressed (.log.gz) or not (.log)."""
+    return sorted(glob.glob(os.path.join(folder, f'accesslog_{pattern}.log.gz')) +
+                  glob.glob(os.path.join(folder, f'accesslog_{pattern}.log')))
+
+def open_log(path):
+    return gzip.open(path, 'rt') if path.endswith('.gz') else open(path)
+
 def check(name, problems, notes):
     folder = os.path.join(KIT, 'results', name)
     cfg_path = os.path.join(KIT, 'invalid-configs' if name.startswith('invalid-') else 'configs', name + '.json')
@@ -78,7 +97,7 @@ def check(name, problems, notes):
         return
     rows = list(csv.DictReader(open(os.path.join(folder, 'results.csv'))))
     fault = cfg['fault']
-    expected_rows = len(cfg['clientSpecs']) * len(fault['percentage']) * sum(cfg['users']) * cfg['rounds']
+    expected_rows = client_scenarios(cfg) * len(fault['percentage']) * sum(cfg['users']) * cfg['rounds']
     if len(rows) != expected_rows:
         problems.append(f'{len(rows)} result rows, expected {expected_rows}')
     if 'Traceback' in log or 'Failed to set fault' in log:
@@ -89,20 +108,21 @@ def check(name, problems, notes):
         if any('faultWindowsStarted' in r for r in rows):
             problems.append('time-window columns present without windows')
         for pct in fault['percentage']:
-            path = glob.glob(os.path.join(folder, f'accesslog_f{pct}u*.log.gz'))[0]
-            statuses = [ACCESS.match(l).group(2) for l in gzip.open(path, 'rt') if ACCESS.match(l)]
-            ratio = statuses.count('503') / len(statuses)
-            notes.append(f'f{pct}: {ratio:.1%} 503s of {len(statuses)} requests')
-            if pct == 0 and ratio:
-                problems.append(f'f0 has 503s')
-            if pct and abs(ratio - pct / 100) > 0.05:
-                problems.append(f'f{pct} 503 ratio {ratio:.1%}')
+            status = str(fault['status'])
+            for path in access_logs(folder, f'f{pct}u*'):
+                statuses = [ACCESS.match(l).group(2) for l in open_log(path) if ACCESS.match(l)]
+                ratio = statuses.count(status) / len(statuses)
+                notes.append(f'{os.path.basename(path)}: {ratio:.1%} {status}s of {len(statuses)} requests')
+                if pct == 0 and ratio:
+                    problems.append(f'f0 has {status}s')
+                if pct and abs(ratio - pct / 100) > 0.05:
+                    problems.append(f'f{pct} {status} ratio {ratio:.1%}')
         return
 
     repeat = fault.get('repeat', False)
     scenarios = parse_transitions(os.path.join(folder, 'scheduler.log'))
     started = sorted({int(r['faultWindowsStarted']) for r in rows})
-    expected_scenarios = len(cfg['clientSpecs']) * len(fault['percentage']) * len(cfg['users']) * cfg['rounds']
+    expected_scenarios = client_scenarios(cfg) * len(fault['percentage']) * len(cfg['users']) * cfg['rounds']
     if name.startswith('06'):
         if scenarios:
             problems.append('windows started in the short scenario')
@@ -157,21 +177,26 @@ def check(name, problems, notes):
             # Still on when the scenario stopped (not logged): the fault was off by the scheduled end at the latest
             spans.append((on_time[0], on_time[0] + dt.timedelta(milliseconds=windows[on_time[1] - 1]['duration'])))
 
-    def inside(t, slack=0.0):
-        s = dt.timedelta(seconds=slack)
-        return any(a - s <= t <= b + s for a, b in spans)
+    spans.sort()
+    span_starts = [a for a, _ in spans]
 
-    for path in sorted(glob.glob(os.path.join(folder, 'accesslog_*.log.gz'))):
-        group = re.search(r'accesslog_(.*)\.log\.gz', path).group(1)
+    def inside(t, slack=0.0):
+        # Windows don't overlap, so only the last one starting before t (plus slack) can contain it
+        s = dt.timedelta(seconds=slack)
+        idx = bisect.bisect_right(span_starts, t + s) - 1
+        return idx >= 0 and t <= spans[idx][1] + s
+
+    for path in access_logs(folder):
+        group = re.search(r'accesslog_(.*?)\.log', path).group(1)
         pct = int(re.match(r'f(\d+)u', group).group(1))
         c = dict.fromkeys(['fault_in', 'fault_out', 'fault_edge', 'ok_in', 'ok_edge', 'ok_out'], 0)
-        for line in gzip.open(path, 'rt'):
+        for line in open_log(path):
             m = ACCESS.match(line)
             if not m:
                 continue
             t = dt.datetime.strptime(m.group(1), '%Y-%m-%dT%H:%M:%S.%f')
             status, flags, duration = m.group(2), m.group(3), int(m.group(4))
-            faulted = status == '503' if fault['type'] == 'abort' else duration >= fault['duration']
+            faulted = status == str(fault.get('status')) if fault['type'] == 'abort' else duration >= fault['duration']
             if faulted:
                 c['fault_in' if inside(t) else 'fault_edge' if inside(t, EDGE_S) else 'fault_out'] += 1
             elif not inside(t):

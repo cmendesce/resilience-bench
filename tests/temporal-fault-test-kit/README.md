@@ -40,6 +40,58 @@ The kit ships a Compose override, [`docker-compose.yaml`](./docker-compose.yaml)
    Each file has a unique `testId`, so results from different configs do not overwrite each other.
 4. For each file in `invalid-configs/`, run it the same way (e.g. `TEST_CONFIG=invalid-configs/invalid-zero-duration.json`) and check for a clear startup validation error and no client scenario execution; the scheduler exits with a non-zero code.
 
+## Bernoulli vs time windows, with retry (configs 20-26)
+
+These configs compare retry under the same failure rate (25/50/75%) delivered in two ways: Bernoulli (each request fails independently) and repeating time windows (100% faults for part of each cycle). The point is to see whether the window length, compared with how long a retry config keeps retrying, decides which mode is harsher. Faults are 500 aborts with 50 users and `rounds: 1` (a pilot; raise `rounds` to 3 for the main run).
+
+| Config | Fault | Cycle | 25% off/on | 50% off/on | 75% off/on |
+|---|---|---|---|---|---|
+| `20-bernoulli` | `percentage: [25, 50, 75]`, no windows | | | | |
+| `21`-`23-windowed-short-*` | windows, `repeat`, 100% | 212 ms | 159 / 53 | 106 / 106 | 53 / 159 |
+| `24`-`26-windowed-long-*` | windows, `repeat`, 100% | 1,972 ms | 1,479 / 493 | 986 / 986 | 493 / 1,479 |
+
+Each config runs the same 8 clients: no-retry baseline and three retry levels, for both Polly and Resilience4j. The Polly values give about the same waits, because Polly's first sleep is `sleepDuration × pow` and Resilience4j's is `initialIntervalMillis`.
+
+| Level | Resilience4j (`maxAttempts`, `initialIntervalMillis`, `multiplier`) | Polly (`count`, `sleepDuration`, `exponentialBackoffPow`) | Total retry time |
+|---|---|---|---|
+| weak | 2, 10, 1.1 | 1, 9, 1.1 | about 10 ms |
+| mid | 4, 50, 1.5 | 3, 33, 1.5 | about 240 ms |
+| strong | 6, 90, 1.9 | 5, 47, 1.9 | about 2.4 s |
+
+Expected failure rate after retries: Bernoulli gives pⁿ for n attempts. With windows, it is about p when retries end before the fault window does and about 0 when they outlast it. So mid retry should do better than Bernoulli with short windows and worse with long ones. The cycle lengths do not divide evenly into the 10/50/90 ms backoff values, so attempts don't keep landing in the same part of the cycle.
+
+Run everything, then check and compare:
+
+```sh
+tests/temporal-fault-test-kit/run-comparison.sh        # about 1.5-2.5 h; skips configs that already passed
+python3 tests/temporal-fault-test-kit/check_results.py
+python3 tests/temporal-fault-test-kit/compare.py       # writes results/comparison.md and results/comparison.csv
+```
+
+`compare.py` reports, for each mode, failure rate, library and retry level: the failure rate after retries, HTTP requests per call, the share of requests Envoy actually faulted (from the `FI` flag in the access log, so the short windows are judged on the rate they really achieved), success time, and how late the window transitions were.
+
+## Paper Retry grid under time windows (configs 30-31)
+
+These configs repeat the Retry experiment of *On the performance impact of Retry and Circuit Breaker* (data in `data/retry-circuitbreaker-2026`) with time-window faults instead of Bernoulli faults. The retry values and the per-library mapping are the paper's: initial backoff 10/30/50/70/90 ms, multiplier 1.1-1.9, 1/3/5/7/9 retries (Resilience4j `maxAttempts` = retries + 1). That gives 125 configs per library, run at 50/100/150 users with 503 aborts and `rounds: 1`, plus a no-retry baseline per library.
+
+| Config | Fault |
+|---|---|
+| `30-paper-retry-windowed-25` | 212 ms cycle: 159 ms OK, 53 ms of 503s, repeating |
+| `31-paper-retry-windowed-75` | 212 ms cycle: 53 ms OK, 159 ms of 503s, repeating |
+
+The Bernoulli side is the paper's own dataset; no Bernoulli run is repeated here.
+
+Why 212 ms: the fault windows (53 or 159 ms) fall inside the range of the grid's retry times (10 ms to about 32 s) and backoff gaps (10-90 ms at first). So the grid covers both outcomes: retries that end inside the fault window and retries that outlast it. At 25%, 9-14% of configs stop retrying before a 53 ms window ends. At 75%, 28-30% stop before a 159 ms window ends, and 40-64% wait longer than the 53 ms OK slot before their first retry. With a cycle of a few seconds, almost every config would get stuck in each window, and a user would see only a few cycles. Shorter cycles leave too little margin for the scheduler, whose switches are a few ms late. 212 is not a multiple of 10, so attempts don't keep landing at the same point of each cycle. The pilot's short cycle was the same, so its timing check applies here too.
+
+All workload parameters are the paper's (`succRequests: 10`, `maxRequests: 500`); only `rounds` differs (1, not 10). Caveat: with 10 successful calls, a user finishes in about 0.2-1 s on this machine, which is only 1-5 cycles. The cycle starts with its OK part, so at 25% many users may finish inside the first 159 ms, before any fault. Check the measured fault share that `compare-paper.py` reports before reading the rankings.
+
+```sh
+tests/temporal-fault-test-kit/run-comparison.sh 31-paper-retry-windowed-75 30-paper-retry-windowed-25
+python3 tests/temporal-fault-test-kit/compare-paper.py   # writes results/paper-comparison.md and .csv
+```
+
+`compare-paper.py` computes the paper's metrics (median execution and response time per config, RET, RRT and RP) for each library, workload and failure rate. It reports the Spearman correlation of RP with the paper's Bernoulli dataset, how many of the top 5 configs are shared, the best config on each side, the Min/Med/Max anchors, the share of requests Envoy actually faulted, and the failure rate after retries.
+
 ## Pass/fail checklist
 
 ### Abort windows and repeated windows
