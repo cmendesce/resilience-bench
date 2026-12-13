@@ -76,14 +76,14 @@ These configs repeat the Retry experiment of *On the performance impact of Retry
 
 | Config | Fault |
 |---|---|
-| `30-paper-retry-windowed-25` | 212 ms cycle: 159 ms OK, 53 ms of 503s, repeating |
-| `31-paper-retry-windowed-75` | 212 ms cycle: 53 ms OK, 159 ms of 503s, repeating |
+| `30-paper-retry-windowed-25` | 200 ms cycle: 150 ms OK, 50 ms of 503s, repeating |
+| `31-paper-retry-windowed-75` | 200 ms cycle: 50 ms OK, 150 ms of 503s, repeating |
 
 The Bernoulli side is the paper's own dataset; no Bernoulli run is repeated here.
 
-Why 212 ms: the fault windows (53 or 159 ms) fall inside the range of the grid's retry times (10 ms to about 32 s) and backoff gaps (10-90 ms at first). So the grid covers both outcomes: retries that end inside the fault window and retries that outlast it. At 25%, 9-14% of configs stop retrying before a 53 ms window ends. At 75%, 28-30% stop before a 159 ms window ends, and 40-64% wait longer than the 53 ms OK slot before their first retry. With a cycle of a few seconds, almost every config would get stuck in each window, and a user would see only a few cycles. Shorter cycles leave too little margin for the scheduler, whose switches are a few ms late. 212 is not a multiple of 10, so attempts don't keep landing at the same point of each cycle. The pilot's short cycle was the same, so its timing check applies here too.
+Why 200 ms: the paper's workload is fixed (10 successful calls per user), so runs are short: the paper's medians are about 0.6-1.8 s at 25% and 2.4 s at 75%. The cycle has to be short enough that a run covers several cycles (2.8-12 at 200 ms; a 1,000 ms cycle would give 0.6-2.4, and at 25% with 50 users almost every run would end inside the first 750 ms OK slot, before any fault). It can't be much shorter either, because the scheduler switches the fault a few ms late. The fault windows (50 or 150 ms) fall inside the range of the grid's retry times (10 ms to about 32 s) and backoff gaps (10-90 ms at first), so the grid covers both outcomes: retries that end inside the fault window and retries that outlast it. At 25%, 7-10% of configs stop retrying before a 50 ms window ends; at 75%, 26-30% stop before a 150 ms window ends. A round cycle is safe: every first backoff gap is shorter than one cycle, and later gaps grow by 1.1-1.9x, so they rarely land on exact multiples of 200 ms.
 
-All workload parameters are the paper's (`succRequests: 10`, `maxRequests: 500`); only `rounds` differs (1, not 10). Caveat: with 10 successful calls, a user finishes in about 0.2-1 s on this machine, which is only 1-5 cycles. The cycle starts with its OK part, so at 25% many users may finish inside the first 159 ms, before any fault. Check the measured fault share that `compare-paper.py` reports before reading the rankings.
+All workload parameters are the paper's (`succRequests: 10`, `maxRequests: 500`); only `rounds` differs (1, not 10). Caveat: with 10 successful calls, a user finishes in about 0.2-1 s on this machine, which is only 1-5 cycles. The cycle starts with its OK part, so at 25% some users may finish inside the first 150 ms, before any fault. Check the measured fault share that `compare-paper.py` reports before reading the rankings.
 
 ```sh
 tests/temporal-fault-test-kit/run-comparison.sh 31-paper-retry-windowed-75 30-paper-retry-windowed-25
