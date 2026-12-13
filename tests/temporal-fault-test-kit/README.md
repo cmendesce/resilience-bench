@@ -83,14 +83,18 @@ The Bernoulli side is the paper's own dataset; no Bernoulli run is repeated here
 
 Why 200 ms: the paper's workload is fixed (10 successful calls per user), so runs are short: the paper's medians are about 0.6-1.8 s at 25% and 2.4 s at 75%. The cycle has to be short enough that a run covers several cycles (2.8-12 at 200 ms; a 1,000 ms cycle would give 0.6-2.4, and at 25% with 50 users almost every run would end inside the first 750 ms OK slot, before any fault). It can't be much shorter either, because the scheduler switches the fault a few ms late. The fault windows (50 or 150 ms) fall inside the range of the grid's retry times (10 ms to about 32 s) and backoff gaps (10-90 ms at first), so the grid covers both outcomes: retries that end inside the fault window and retries that outlast it. At 25%, 7-10% of configs stop retrying before a 50 ms window ends; at 75%, 26-30% stop before a 150 ms window ends. A round cycle is safe: every first backoff gap is shorter than one cycle, and later gaps grow by 1.1-1.9x, so they rarely land on exact multiples of 200 ms.
 
-All workload parameters are the paper's (`succRequests: 10`, `maxRequests: 500`); only `rounds` differs (1, not 10). Caveat: with 10 successful calls, a user finishes in about 0.2-1 s on this machine, which is only 1-5 cycles. The cycle starts with its OK part, so at 25% some users may finish inside the first 150 ms, before any fault. Check the measured fault share that `compare-paper.py` reports before reading the rankings.
+All workload parameters are the paper's (`succRequests: 10`, `maxRequests: 500`); only `rounds` differs (1, not 10). Caveat: with 10 successful calls, a user finishes in about 0.2-1 s on this machine, which is only 1-5 cycles. The cycle starts with its OK part, so at 25% some users may finish inside the first 150 ms, before any fault. When analysing, check the share of requests Envoy actually faulted (the `FI` flag in the access logs) for each workload.
+
+Run it in the background (it keeps going after an SSH session ends):
 
 ```sh
-tests/temporal-fault-test-kit/run-comparison.sh 31-paper-retry-windowed-75 30-paper-retry-windowed-25
-python3 tests/temporal-fault-test-kit/compare-paper.py   # writes results/paper-comparison.md and .csv
+tests/temporal-fault-test-kit/run-paper-retry.sh start    # returns at once
+tests/temporal-fault-test-kit/run-paper-retry.sh status   # running or finished, current config and scenario
+tests/temporal-fault-test-kit/run-paper-retry.sh logs     # follow the log; Ctrl-C stops following, not the run
+tests/temporal-fault-test-kit/run-paper-retry.sh stop     # stop the run and remove the containers
 ```
 
-`compare-paper.py` computes the paper's metrics (median execution and response time per config, RET, RRT and RP) for each library, workload and failure rate. It reports the Spearman correlation of RP with the paper's Bernoulli dataset, how many of the top 5 configs are shared, the best config on each side, the Min/Med/Max anchors, the share of requests Envoy actually faulted, and the failure rate after retries.
+Each config writes `results/<config>/` (results.csv, Envoy access logs, scheduler.log, exit_code). When the run ends, both folders are also packed into `results/paper-retry-results.tar.gz` for copying, and `results/paper-retry.log` holds the whole run's output. Starting again skips configs that already finished with exit code 0; `FORCE=1` reruns them. `python3 tests/temporal-fault-test-kit/check_results.py` checks the window timing and result counts.
 
 ## Pass/fail checklist
 
