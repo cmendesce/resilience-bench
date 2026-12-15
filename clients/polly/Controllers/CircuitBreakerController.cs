@@ -21,19 +21,30 @@ namespace ResiliencePatterns.Polly.Controllers
         [HttpPost]
         public async Task<ResilienceModuleMetrics> IndexAsync(Config<CircuitBreakerConfig> config)
         {
-            var cb = CreateCircuitBreakerSimplePolicy(config.PatternParams);
+            var cb = CreateCircuitBreaker(config.PatternParams);
             var metrics = await _backendService.MakeRequestAsync(cb, config);
             return metrics;
         }
 
-        private static AsyncPolicy CreateCircuitBreakerSimplePolicy(CircuitBreakerConfig circuitBreakerConfig)
+        // As in the original experiment's client (upstream branch jss-experiments):
+        // the simple circuit breaker when ExceptionsAllowedBeforeBreaking is set,
+        // otherwise the advanced one (failure ratio over a sampling window).
+        private static AsyncPolicy CreateCircuitBreaker(CircuitBreakerConfig circuitBreakerConfig)
         {
-            return Policy
-                .Handle<HttpRequestException>()
-                .Or<TaskCanceledException>()
-                .CircuitBreakerAsync(
+            var policy = Policy.Handle<HttpRequestException>().Or<TaskCanceledException>();
+            var durationOfBreak = TimeSpan.FromMilliseconds(
+                circuitBreakerConfig.DurationOfBreak > 0 ? circuitBreakerConfig.DurationOfBreak : circuitBreakerConfig.DurationOfBreaking);
+            if (circuitBreakerConfig.ExceptionsAllowedBeforeBreaking > 0)
+            {
+                return policy.CircuitBreakerAsync(
                     exceptionsAllowedBeforeBreaking: circuitBreakerConfig.ExceptionsAllowedBeforeBreaking,
-                    durationOfBreak: TimeSpan.FromMilliseconds(circuitBreakerConfig.DurationOfBreaking));
+                    durationOfBreak: durationOfBreak);
+            }
+            return policy.AdvancedCircuitBreakerAsync(
+                failureThreshold: circuitBreakerConfig.FailureThreshold,
+                samplingDuration: TimeSpan.FromMilliseconds(circuitBreakerConfig.SamplingDuration),
+                minimumThroughput: circuitBreakerConfig.MinimumThroughput,
+                durationOfBreak: durationOfBreak);
         }
     }
 }

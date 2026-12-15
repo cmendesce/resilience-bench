@@ -85,7 +85,7 @@ Why 200 ms: the paper's workload is fixed (10 successful calls per user), so run
 
 All workload parameters are the paper's (`succRequests: 10`, `maxRequests: 500`); only `rounds` differs (1, not 10). Caveat: with 10 successful calls, a user finishes in about 0.2-1 s on this machine, which is only 1-5 cycles. The cycle starts with its OK part, so at 25% some users may finish inside the first 150 ms, before any fault. When analysing, check the share of requests Envoy actually faulted (the `FI` flag in the access logs) for each workload.
 
-`run-paper.sh` runs these configs and the Circuit Breaker configs below in sequence (31, 30, 41, 40), in the background (it keeps going after an SSH session ends):
+`run-paper.sh` runs these configs and the Circuit Breaker configs below and configs 50-51 in sequence (31, 30, 41, 40, 51, 50), in the background (it keeps going after an SSH session ends):
 
 ```sh
 tests/temporal-fault-test-kit/run-paper.sh start    # returns at once
@@ -94,7 +94,7 @@ tests/temporal-fault-test-kit/run-paper.sh logs     # follow the log; Ctrl-C sto
 tests/temporal-fault-test-kit/run-paper.sh stop     # stop the run and remove the containers
 ```
 
-Each config writes `results/<config>/` (results.csv, Envoy access logs, scheduler.log, exit_code). The whole run's output goes to `results/paper.log`, and when the run ends the result folders are packed into `results/paper-results.tar.gz` for copying. Starting again skips configs that already finished with exit code 0, so it resumes an interrupted run; `FORCE=1` reruns everything. To run only some configs, list them in `CONFIGS`, e.g. `CONFIGS="41-paper-cb-windowed-75 40-paper-cb-windowed-25" tests/temporal-fault-test-kit/run-paper.sh start`. `python3 tests/temporal-fault-test-kit/check_results.py` checks the window timing and result counts.
+Each config writes `results/<config>/` (results.csv, Envoy access logs, scheduler.log, exit_code). The whole run's output goes to `results/paper.log`, and when the run ends the result folders are packed into `results/paper-results.tar.gz` for copying. Starting again skips configs that already finished with exit code 0, so it resumes an interrupted run; `FORCE=1` reruns everything. To run only some configs, list them in `CONFIGS`, e.g. `CONFIGS="51-paper-cb-original-windowed-75 50-paper-cb-original-windowed-25" tests/temporal-fault-test-kit/run-paper.sh start`. `python3 tests/temporal-fault-test-kit/check_results.py` checks the window timing and result counts.
 
 ## Circuit Breaker under time windows (configs 40-41)
 
@@ -114,11 +114,31 @@ Workload: 50 and 150 users, 10 successful calls per user, `maxRequests: 500`, `r
 
 That is 18 configs × 2 workloads = 36 runs per fault scenario, plus 4 baselines (40 scenarios per config, 80 in all).
 
-They run after the Retry configs with `tests/temporal-fault-test-kit/run-paper.sh start` (see above). Results go to `results/40-...` and `results/41-...`.
+These configs use Polly's simple circuit breaker and Resilience4j's default count-based window, not the implementations of the original experiment, so they are not directly comparable with it; configs 50-51 are. They run after the Retry configs with `tests/temporal-fault-test-kit/run-paper.sh start` (see above). Results go to `results/40-...` and `results/41-...`.
 
 Notes for the analysis:
 - 100, 300 and 500 ms are all 100 ms past a multiple of the 200 ms cycle, so the half-open probe always lands 100 ms later in the cycle than the moment the circuit opened. The three durations differ only in how many whole cycles they skip (0, 1 or 2).
 - A call rejected by an open circuit sends no HTTP request. It counts as an unsuccessful call, not toward `maxRequests`, and the client calls again at once (as in the original experiment).
+
+## Circuit Breaker, original implementations, under time windows (configs 50-51)
+
+For a direct comparison with the original Circuit Breaker experiment, these configs keep its implementations and parameters and vary only the break duration. The original runs used the client code of upstream branch `jss-experiments` (commit `3199033`); this branch's clients now include it:
+- Polly: `AdvancedCircuitBreakerAsync` (failure ratio over a sampling window) when `ExceptionsAllowedBeforeBreaking` is not set; the simple circuit breaker otherwise. `DurationOfBreak` is the original name; `durationOfBreaking` (configs 40-41) still works.
+- Resilience4j: `slidingWindowType` is configurable (default `COUNT_BASED`), and parameters left out keep the library defaults, as in the original client.
+
+| Config | Fault |
+|---|---|
+| `50-paper-cb-original-windowed-25` | 200 ms cycle: 150 ms OK, 50 ms of 503s, repeating |
+| `51-paper-cb-original-windowed-75` | 200 ms cycle: 50 ms OK, 150 ms of 503s, repeating |
+
+| Library | Varied | Fixed (original values) |
+|---|---|---|
+| Polly (advanced circuit breaker) | `DurationOfBreak` 100/300/500 ms | `FailureThreshold` 0.3, `MinimumThroughput` 2, `SamplingDuration` 30000 ms |
+| Resilience4j | `waitDurationInOpenState` 100/300/500 ms | `failureRateThreshold` 30, `minimumNumberOfCalls` 2, `slidingWindowType` TIME_BASED, `slidingWindowSize` 30000 (seconds, for a time-based window), `permittedNumberOfCallsInHalfOpenState` 1; slow-call settings at library defaults |
+
+Threshold 30% with 2 minimum calls is one setting of the original grid that ranks well for both libraries in the original data (mean RP over break 100/300/500 ms, 25% and 75% failures, 50 and 150 users: 3rd of 25 for Polly, 2nd of 25 for Resilience4j), and the paper finds 2 minimum calls dominates the best configurations.
+
+Workload: 50 and 150 users, 10 successful calls per user, `maxRequests: 500`, `rounds: 1`. 2 libraries × 3 durations × 2 workloads = 12 runs per fault scenario, 24 in all. No baselines: configs 40-41 run them under the same windows. Results go to `results/50-...` and `results/51-...`.
 
 ## Pass/fail checklist
 

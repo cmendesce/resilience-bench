@@ -29,15 +29,31 @@ public class BackendServiceWithCircuitBreaker extends BackendServiceTemplate {
         return decorateCheckedSupplier(circuitBreakerPolicy, checkedFunction);
     }
 
-    private static CircuitBreakerConfig createCircuitBreaker(CircuitBreakerRequestModel params) {
-        return CircuitBreakerConfig.custom()
-                .failureRateThreshold(params.getFailureRateThreshold())
-                .slidingWindowSize(params.getSlidingWindowSize())
-                .minimumNumberOfCalls(params.getMinimumNumberOfCalls())
-                .waitDurationInOpenState(Duration.ofMillis(params.getWaitDurationInOpenState()))
-                .permittedNumberOfCallsInHalfOpenState(params.getPermittedNumberOfCallsInHalfOpenState())
-                .slowCallRateThreshold(params.getSlowCallRateThreshold())
-                .slowCallDurationThreshold(Duration.ofMillis(params.getSlowCallDurationThreshold()))
-                .build();
+    // Parameters left out of the config keep the library defaults, as in the original
+    // experiment's client (upstream branch jss-experiments).
+    static CircuitBreakerConfig createCircuitBreaker(CircuitBreakerRequestModel params) {
+        var builder = CircuitBreakerConfig.custom().slidingWindowType(params.getSlidingWindowType());
+        if (params.getFailureRateThreshold() != null) {
+            builder.failureRateThreshold(params.getFailureRateThreshold());
+        }
+        if (params.getSlidingWindowSize() != null) {
+            builder.slidingWindowSize(params.getSlidingWindowSize());
+        }
+        if (params.getMinimumNumberOfCalls() != null) {
+            builder.minimumNumberOfCalls(params.getMinimumNumberOfCalls());
+        }
+        if (params.getWaitDurationInOpenState() != null) {
+            builder.waitDurationInOpenState(Duration.ofMillis(params.getWaitDurationInOpenState()));
+        }
+        if (params.getPermittedNumberOfCallsInHalfOpenState() != null) {
+            builder.permittedNumberOfCallsInHalfOpenState(params.getPermittedNumberOfCallsInHalfOpenState());
+        }
+        if (params.getSlowCallRateThreshold() != null) {
+            builder.slowCallRateThreshold(params.getSlowCallRateThreshold());
+        }
+        if (params.getSlowCallDurationThreshold() != null) {
+            builder.slowCallDurationThreshold(Duration.ofMillis(params.getSlowCallDurationThreshold()));
+        }
+        return builder.build();
     }
 }

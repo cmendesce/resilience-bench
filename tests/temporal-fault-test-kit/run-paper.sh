@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the time-window scenarios of the paper in sequence, in the background, so the run keeps going after an SSH
-# session ends: Retry (31: 75%, 30: 25%), then Circuit Breaker (41: 75%, 40: 25%).
+# session ends: Retry (31: 75%, 30: 25%), Circuit Breaker reduced grid (41: 75%, 40: 25%), then Circuit Breaker
+# with the original experiment's implementations and parameters (51: 75%, 50: 25%).
 #
 # Usage, from anywhere:
 #   tests/temporal-fault-test-kit/run-paper.sh start    # start in the background and return
@@ -14,12 +15,12 @@
 # ready to copy, e.g.:
 #   scp server:resilience-bench/tests/temporal-fault-test-kit/results/paper-results.tar.gz .
 # A config that already finished with exit code 0 is skipped, so start resumes an interrupted run; FORCE=1 reruns
-# everything. To run only some configs: CONFIGS="41-paper-cb-windowed-75 40-paper-cb-windowed-25" run-paper.sh start
+# everything. To run only some configs: CONFIGS="51-paper-cb-original-windowed-75 50-paper-cb-original-windowed-25" run-paper.sh start
 set -uo pipefail
 
 KIT="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$KIT/../.." && pwd)"
-read -r -a RUN_CONFIGS <<< "${CONFIGS:-31-paper-retry-windowed-75 30-paper-retry-windowed-25 41-paper-cb-windowed-75 40-paper-cb-windowed-25}"
+read -r -a RUN_CONFIGS <<< "${CONFIGS:-31-paper-retry-windowed-75 30-paper-retry-windowed-25 41-paper-cb-windowed-75 40-paper-cb-windowed-25 51-paper-cb-original-windowed-75 50-paper-cb-original-windowed-25}"
 export CONFIGS="${RUN_CONFIGS[*]}"   # so the background copy runs the same configs
 LOG="$KIT/results/paper.log"
 PIDFILE="$KIT/results/paper.pid"
