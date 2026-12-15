@@ -85,16 +85,16 @@ Why 200 ms: the paper's workload is fixed (10 successful calls per user), so run
 
 All workload parameters are the paper's (`succRequests: 10`, `maxRequests: 500`); only `rounds` differs (1, not 10). Caveat: with 10 successful calls, a user finishes in about 0.2-1 s on this machine, which is only 1-5 cycles. The cycle starts with its OK part, so at 25% some users may finish inside the first 150 ms, before any fault. When analysing, check the share of requests Envoy actually faulted (the `FI` flag in the access logs) for each workload.
 
-Run it in the background (it keeps going after an SSH session ends):
+`run-paper.sh` runs these configs and the Circuit Breaker configs below in sequence (31, 30, 41, 40), in the background (it keeps going after an SSH session ends):
 
 ```sh
-tests/temporal-fault-test-kit/run-paper-retry.sh start    # returns at once
-tests/temporal-fault-test-kit/run-paper-retry.sh status   # running or finished, current config and scenario
-tests/temporal-fault-test-kit/run-paper-retry.sh logs     # follow the log; Ctrl-C stops following, not the run
-tests/temporal-fault-test-kit/run-paper-retry.sh stop     # stop the run and remove the containers
+tests/temporal-fault-test-kit/run-paper.sh start    # returns at once
+tests/temporal-fault-test-kit/run-paper.sh status   # running or finished, current config and scenario
+tests/temporal-fault-test-kit/run-paper.sh logs     # follow the log; Ctrl-C stops following, not the run
+tests/temporal-fault-test-kit/run-paper.sh stop     # stop the run and remove the containers
 ```
 
-Each config writes `results/<config>/` (results.csv, Envoy access logs, scheduler.log, exit_code). When the run ends, both folders are also packed into `results/paper-retry-results.tar.gz` for copying, and `results/paper-retry.log` holds the whole run's output. Starting again skips configs that already finished with exit code 0; `FORCE=1` reruns them. `python3 tests/temporal-fault-test-kit/check_results.py` checks the window timing and result counts.
+Each config writes `results/<config>/` (results.csv, Envoy access logs, scheduler.log, exit_code). The whole run's output goes to `results/paper.log`, and when the run ends the result folders are packed into `results/paper-results.tar.gz` for copying. Starting again skips configs that already finished with exit code 0, so it resumes an interrupted run; `FORCE=1` reruns everything. To run only some configs, list them in `CONFIGS`, e.g. `CONFIGS="41-paper-cb-windowed-75 40-paper-cb-windowed-25" tests/temporal-fault-test-kit/run-paper.sh start`. `python3 tests/temporal-fault-test-kit/check_results.py` checks the window timing and result counts.
 
 ## Circuit Breaker under time windows (configs 40-41)
 
@@ -114,11 +114,7 @@ Workload: 50 and 150 users, 10 successful calls per user, `maxRequests: 500`, `r
 
 That is 18 configs × 2 workloads = 36 runs per fault scenario, plus 4 baselines (40 scenarios per config, 80 in all).
 
-```sh
-tests/temporal-fault-test-kit/run-paper-cb.sh start    # returns at once; same status/logs/stop commands as run-paper-retry.sh
-```
-
-Results go to `results/40-...` and `results/41-...`, the log to `results/paper-cb.log`, and the packed results to `results/paper-cb-results.tar.gz`. Only one run can use Docker at a time: `start` refuses while the Retry run (or any other run of this kit) is going.
+They run after the Retry configs with `tests/temporal-fault-test-kit/run-paper.sh start` (see above). Results go to `results/40-...` and `results/41-...`.
 
 Notes for the analysis:
 - 100, 300 and 500 ms are all 100 ms past a multiple of the 200 ms cycle, so the half-open probe always lands 100 ms later in the cycle than the moment the circuit opened. The three durations differ only in how many whole cycles they skip (0, 1 or 2).

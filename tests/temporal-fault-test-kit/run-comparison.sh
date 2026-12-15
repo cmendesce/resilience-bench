@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs kit configs one at a time, with a clean stack for each. With no arguments, runs the pilot configs (20-26);
-# for the paper Retry grid (30-31) use run-paper-retry.sh, which runs this script in the background.
+# for the paper's Retry and Circuit Breaker configs (30-31, 40-41) use run-paper.sh, which runs this script in the background.
 #
 # Usage, from anywhere:
 #   tests/temporal-fault-test-kit/run-comparison.sh              # every 2x config not yet run successfully
