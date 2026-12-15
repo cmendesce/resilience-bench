@@ -1,0 +1,83 @@
+{
+  "testId": "41-paper-cb-windowed-75",
+  "users": [
+    50,
+    150
+  ],
+  "rounds": 1,
+  "maxRequests": 500,
+  "succRequests": 10,
+  "targetUrl": "http://server:9211/bytes/1000",
+  "fault": {
+    "type": "abort",
+    "status": 503,
+    "percentage": [
+      100
+    ],
+    "windows": [
+      {
+        "start": 50,
+        "duration": 150
+      }
+    ],
+    "repeat": true
+  },
+  "clientSpecs": [
+    {
+      "strategy": "baseline",
+      "platform": "dotnet",
+      "lib": "polly",
+      "url": "http://polly/baseline",
+      "patternConfig": {}
+    },
+    {
+      "strategy": "baseline",
+      "platform": "java",
+      "lib": "resilience4j",
+      "url": "http://resilience4j/baseline",
+      "patternConfig": {}
+    },
+    {
+      "strategy": "circuit_breaker",
+      "platform": "dotnet",
+      "lib": "polly",
+      "url": "http://polly/circuitbreaker",
+      "patternConfig": {
+        "exceptionsAllowedBeforeBreaking": [
+          2,
+          18
+        ],
+        "durationOfBreaking": [
+          100,
+          300,
+          500
+        ]
+      }
+    },
+    {
+      "strategy": "circuit_breaker",
+      "platform": "java",
+      "lib": "resilience4j",
+      "url": "http://resilience4j/cb",
+      "patternConfig": {
+        "slowCallRateThreshold": 100,
+        "slowCallDurationThreshold": 1000,
+        "slidingWindowSize": 10,
+        "failureRateThreshold": [
+          10,
+          90
+        ],
+        "minimumNumberOfCalls": [
+          2,
+          10
+        ],
+        "permittedNumberOfCallsInHalfOpenState": 1,
+        "waitDurationInOpenState": [
+          100,
+          300,
+          500
+        ]
+      }
+    }
+  ]
+}

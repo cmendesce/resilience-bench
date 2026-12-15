@@ -96,6 +96,34 @@ tests/temporal-fault-test-kit/run-paper-retry.sh stop     # stop the run and rem
 
 Each config writes `results/<config>/` (results.csv, Envoy access logs, scheduler.log, exit_code). When the run ends, both folders are also packed into `results/paper-retry-results.tar.gz` for copying, and `results/paper-retry.log` holds the whole run's output. Starting again skips configs that already finished with exit code 0; `FORCE=1` reruns them. `python3 tests/temporal-fault-test-kit/check_results.py` checks the window timing and result counts.
 
+## Circuit Breaker under time windows (configs 40-41)
+
+Complements the Retry configs above with the same fault windows, workload and single round, for a reduced set of Circuit Breaker configs.
+
+| Config | Fault |
+|---|---|
+| `40-paper-cb-windowed-25` | 200 ms cycle: 150 ms OK, 50 ms of 503s, repeating |
+| `41-paper-cb-windowed-75` | 200 ms cycle: 50 ms OK, 150 ms of 503s, repeating |
+
+Workload: 50 and 150 users, 10 successful calls per user, `maxRequests: 500`, `rounds: 1`. Each config also runs one no-retry baseline per library.
+
+| Library | Varied | Fixed | Configs |
+|---|---|---|---|
+| Polly (simple circuit breaker) | `durationOfBreaking` 100/300/500 ms × `exceptionsAllowedBeforeBreaking` (consecutive failures) 2/18 | | 6 |
+| Resilience4j | `waitDurationInOpenState` 100/300/500 ms × `failureRateThreshold` 10/90% × `minimumNumberOfCalls` 2/10 | `slidingWindowSize` 10, `permittedNumberOfCallsInHalfOpenState` 1, `slowCallRateThreshold` 100%, `slowCallDurationThreshold` 1000 ms | 12 |
+
+That is 18 configs × 2 workloads = 36 runs per fault scenario, plus 4 baselines (40 scenarios per config, 80 in all).
+
+```sh
+tests/temporal-fault-test-kit/run-paper-cb.sh start    # returns at once; same status/logs/stop commands as run-paper-retry.sh
+```
+
+Results go to `results/40-...` and `results/41-...`, the log to `results/paper-cb.log`, and the packed results to `results/paper-cb-results.tar.gz`. Only one run can use Docker at a time: `start` refuses while the Retry run (or any other run of this kit) is going.
+
+Notes for the analysis:
+- 100, 300 and 500 ms are all 100 ms past a multiple of the 200 ms cycle, so the half-open probe always lands 100 ms later in the cycle than the moment the circuit opened. The three durations differ only in how many whole cycles they skip (0, 1 or 2).
+- A call rejected by an open circuit sends no HTTP request. It counts as an unsuccessful call, not toward `maxRequests`, and the client calls again at once (as in the original experiment).
+
 ## Pass/fail checklist
 
 ### Abort windows and repeated windows

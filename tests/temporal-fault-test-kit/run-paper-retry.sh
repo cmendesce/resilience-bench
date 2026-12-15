@@ -13,14 +13,20 @@
 # When the run ends they are also packed into results/paper-retry-results.tar.gz, ready to copy, e.g.:
 #   scp server:resilience-bench/tests/temporal-fault-test-kit/results/paper-retry-results.tar.gz .
 # A config that already finished with exit code 0 is skipped on the next start; FORCE=1 reruns it.
+#
+# run-paper-cb.sh uses this script for the Circuit Breaker configs (41 and 40), through RUN_NAME and RUN_CONFIGS.
+# Only one run can use Docker at a time, so start refuses while any other run of this kit is going.
 set -uo pipefail
 
 KIT="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$KIT/../.." && pwd)"
-CONFIGS=(31-paper-retry-windowed-75 30-paper-retry-windowed-25)
-LOG="$KIT/results/paper-retry.log"
-PIDFILE="$KIT/results/paper-retry.pid"
-ARCHIVE="$KIT/results/paper-retry-results.tar.gz"
+RUN_NAME="${RUN_NAME:-paper-retry}"
+read -r -a CONFIGS <<< "${RUN_CONFIGS:-31-paper-retry-windowed-75 30-paper-retry-windowed-25}"
+export RUN_NAME RUN_CONFIGS="${CONFIGS[*]}"   # so the background copy runs the same set
+SCRIPT="${RUN_SCRIPT:-$0}"                    # the script the user called, for messages
+LOG="$KIT/results/$RUN_NAME.log"
+PIDFILE="$KIT/results/$RUN_NAME.pid"
+ARCHIVE="$KIT/results/$RUN_NAME-results.tar.gz"
 
 running_pid() {
   local pid
@@ -39,9 +45,16 @@ compose() {
 case "${1:-}" in
   start)
     if pid="$(running_pid)"; then
-      echo "already running (pid $pid); see: $0 status"
+      echo "already running (pid $pid); see: $SCRIPT status"
       exit 1
     fi
+    for other in "$KIT"/results/*.pid; do
+      opid="$(cat "$other" 2>/dev/null)"
+      if [ "$other" != "$PIDFILE" ] && [ -n "$opid" ] && kill -0 "$opid" 2>/dev/null; then
+        echo "another run is using Docker: $(basename "$other" .pid) (pid $opid); wait for it or stop it first"
+        exit 1
+      fi
+    done
     mkdir -p "$KIT/results"
     # setsid gives the run its own session, so closing the SSH session doesn't stop it, and stop can end the
     # whole process group. macOS has no setsid; nohup alone is enough there.
@@ -52,7 +65,7 @@ case "${1:-}" in
     fi
     echo $! > "$PIDFILE"
     echo "started in the background (pid $!), logging to $LOG"
-    echo "check it with: $0 status   (or: $0 logs)"
+    echo "check it with: $SCRIPT status   (or: $SCRIPT logs)"
     ;;
 
   run)
@@ -99,7 +112,7 @@ case "${1:-}" in
     ;;
 
   *)
-    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+    awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$SCRIPT"
     exit 1
     ;;
 esac
